@@ -89,7 +89,6 @@ The **About** page shows the version and **Check updates**. The **Log** button i
 |---|---|
 | Android | 8.0 (API 26) or newer |
 | CPU | arm64-v8a and armeabi-v7a |
-| Orientation | Portrait only |
 | Package | `mod.goggleviewr` |
 | Companion app | [GoggleView](https://github.com/K-i-k-i-k/GoggleView) v0.3.2 or newer recommended |
 | USB | USB host and accessory support are optional features |
