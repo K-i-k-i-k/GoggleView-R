@@ -47,7 +47,7 @@ The front screen is an **RTMP Scanner** with a radar animation. Once a server is
 | **Custom port** | A hidden Port button lets you scan a different 4-digit port instead of 4321. |
 | **Bitrate control** | **Auto** sends the video untouched. A value from 0.1 to 20 Mbps re-encodes the video with the device's hardware encoder before it is sent. |
 | **Auto bitrate adjust** | Adjusts the outgoing bitrate automatically to suit the link. |
-| **WebRTC Scanner mode** | Switches the same screen to WebRTC, shows the address to open from any device on the same Wi-Fi and reports WebRTC statistics. |
+| **WebRTC mode (Hidden feature)** | Switches the same screen to WebRTC, shows the address to open from any device on the same Wi-Fi and reports WebRTC statistics. |
 | **Statistics** | Three boxes under the feed: **LIVE LINK** (bitrate, FPS, link, source), **LIVE VIDEO** and **CAMERA SETTINGS**. |
 | **Map Overlay** | Shows a map with a track on the scrolling screen, opens full screen, and keeps the saved position in sync with GoggleView. |
 | **Battery optimization prompt** | Asks to be excluded from battery optimization so streaming is not interrupted in the background. |
@@ -71,7 +71,7 @@ With the scanner on, the app probes the local network for an RTMP server on port
 ### Publishing and bitrate
 Once a server is locked and a feed is playing, the app publishes the feed to it. In **Auto** mode the video is passed through untouched. Enter a number in Mbps and press **Apply** to re-encode the video to that bitrate before sending, using the hardware encoder of your device. Press **Auto** to go back to pass-through.
 
-### WebRTC mode
+### WebRTC mode (Hidden feature)
 Tap the scanner title or the **RTMP server** text five times while the scanner is off to switch between RTMP and WebRTC mode. In WebRTC mode the panel shows the address to open from another device on the same Wi-Fi, and the bitrate and status of the WebRTC stream.
 
 ### Statistics
