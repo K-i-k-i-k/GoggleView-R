@@ -8,6 +8,8 @@
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-green)
 ![License](https://img.shields.io/badge/license-CC%20BY%204.0-lightgrey)
 
+<img width="480" height="622" alt="Screenshot_20261209-110513" src="https://github.com/user-attachments/assets/2a82f337-543d-4e0a-9c96-856c53b03967" />
+
 </div>
 
 > [!IMPORTANT]
