@@ -26,6 +26,7 @@
 - [Permissions](#permissions)
 - [Repository layout](#repository-layout)
 - [Changelog](#changelog)
+- [Support the project](#support-the-project)
 - [Disclaimer](#disclaimer)
 - [License](#license)
 
@@ -119,6 +120,15 @@ This repository contains the app's resources and documentation. Compiled APKs ar
 ## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md) for the history from v0.1.1 to v0.1.8.
+
+
+GoggleView is free and developed in spare time. If it is useful to you and you would like to support its development, you can do so here:
+
+<img width="180" height="180" alt="kikik_sociabuzz_qr_with_logo" src="https://github.com/user-attachments/assets/05601499-fc23-4abd-be2f-06cdc3d8b5b3" />
+
+**[sociabuzz.com/msf_kikik/tribe](https://sociabuzz.com/msf_kikik/tribe)**
+
+Support is entirely optional and does not unlock any features. Thank you!
 
 ## Disclaimer
 
