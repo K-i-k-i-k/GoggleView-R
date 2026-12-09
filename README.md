@@ -90,7 +90,7 @@ The **About** page shows the version and **Check updates**. The **Log** button i
 | CPU | arm64-v8a and armeabi-v7a |
 | Package | `mod.goggleviewr` |
 | Companion app | [GoggleView](https://github.com/K-i-k-i-k/GoggleView) v0.3.2 or newer recommended |
-| USB | USB host and accessory support are optional features |
+| USB | USB host and accessory support |
 
 Product names are used only to describe compatibility. Actual results depend on your devices, firmware and network.
 
