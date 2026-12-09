@@ -59,8 +59,7 @@ The front screen is an **RTMP Scanner** with a radar animation. Once a server is
 4. Open GoggleView-R and turn on the **RTMP Scanner**. When the radar finds GoggleView it locks on (**Target locked**).
 5. Play a video feed in GoggleView-R. It is published to GoggleView automatically.
 
-Use **Rescan** to look for another server. If you changed the port, set the same 4-digit port in the Port box.
-
+Use **Rescan** to look for another server. 
 ## How it works
 
 ### RTMP Scanner
