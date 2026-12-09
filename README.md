@@ -34,7 +34,7 @@
 
 ## Overview
 
-GoggleView-R is an Android app that works together with [GoggleView](https://github.com/K-i-k-i-k/GoggleView), the lightweight live-video viewer for DJI Goggles on the DJI RC2. The two apps are designed to be linked: GoggleView-R scans your local network for GoggleView, locks onto it, and publishes the video feed it is playing to GoggleView over RTMP. No manual address entry is needed.
+GoggleView-R is an Android Phone app that works together with [GoggleView](https://github.com/K-i-k-i-k/GoggleView), the lightweight live-video viewer for DJI Goggles on the DJI RC2. The two apps are designed to be linked: GoggleView-R scans your local network for GoggleView, locks onto it, and publishes the video feed it is playing to GoggleView over RTMP. No manual address entry is needed.
 
 The front screen is an **RTMP Scanner** with a radar animation. Once a server is found, the live feed replaces the radar and the statistics sit right underneath it.
 
