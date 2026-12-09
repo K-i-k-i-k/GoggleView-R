@@ -8,7 +8,7 @@
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-green)
 ![License](https://img.shields.io/badge/license-CC%20BY%204.0-lightgrey)
 
-<img width="240" height="311" alt="Screenshot_20261209-110513" src="https://github.com/user-attachments/assets/531000c9-a373-4829-9331-1eb71103af9e" />
+<img width="510" height="285" img src="Images/Screenshot_20261209-110444.png" />
 
 </div>
 
