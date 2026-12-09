@@ -123,7 +123,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the history from v0.1.1 to v0.1.8.
 
 ## Support the project
 
-GoggleView is free and developed in spare time. If it is useful to you and you would like to support its development, you can do so here:
+GoggleView-R is free and developed in spare time. If it is useful to you and you would like to support its development, you can do so here:
 
 <img width="180" height="180" alt="kikik_sociabuzz_qr_with_logo" src="https://github.com/user-attachments/assets/05601499-fc23-4abd-be2f-06cdc3d8b5b3" />
 
