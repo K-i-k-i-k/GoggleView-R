@@ -77,7 +77,7 @@ Tap the scanner title or the **RTMP server** text five times while the scanner i
 - **CAMERA SETTINGS**: camera information reported for the feed.
 
 ### Map Overlay
-Turn on **Map Overlay** to place a map above the scrolling content, so it scrolls with the page while the live feed stays in place. **OPEN** shows it full screen; double-tap toggles full screen. The map has Center, Track, phone position, Replay and Transparency controls, plus **SAVE MAP**. Pressing **DISCARD** only cancels the saved state: the position, path and clip stay on the device until you exit the app, so you can press **SAVE MAP** again. The map uses OpenStreetMap data and starts from a small offline placeholder.
+Turn on **Map Overlay** to place a map above the scrolling content, so it scrolls with the page while the live feed stays in place. **OPEN** shows it full screen; double-tap toggles full screen. The map has Center, Track, phone position, Replay, plus **SAVE MAP**. Pressing **DISCARD** only cancels the saved state: the position, path and clip stay on the device until you exit the app, so you can press **SAVE MAP** again. The map uses OpenStreetMap data and starts from a small offline placeholder.
 
 ### About, log and updates
 The **About** page shows the version and **Check updates**. The **Log** button is hidden until the version line is tapped ten times.
