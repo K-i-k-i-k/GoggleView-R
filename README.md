@@ -121,6 +121,7 @@ This repository contains the app's resources and documentation. Compiled APKs ar
 
 See [CHANGELOG.md](CHANGELOG.md) for the history from v0.1.1 to v0.1.8.
 
+## Support the project
 
 GoggleView is free and developed in spare time. If it is useful to you and you would like to support its development, you can do so here:
 
