@@ -88,7 +88,7 @@ The **About** page shows the version and **Check updates**. The **Log** button i
 
 ## Compatibility
 
-- **ANDROID**
+- **ANDROID VERSION**
 
 | Item | Details |
 |---|---|
@@ -99,7 +99,7 @@ The **About** page shows the version and **Check updates**. The **Log** button i
 | USB | USB host and accessory support |
 | Goggles support | DJI Goggles 2, Goggles 3, Goggles N3, Goggles Integra |
 
-- **IPHONE**
+- **IPHONE VERSION**
 
 | Item | Details |
 |---|---|
