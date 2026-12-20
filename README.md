@@ -88,6 +88,8 @@ The **About** page shows the version and **Check updates**. The **Log** button i
 
 ## Compatibility
 
+- **ANDROID**
+
 | Item | Details |
 |---|---|
 | Android | 8.0 (API 26) or newer |
@@ -96,6 +98,8 @@ The **About** page shows the version and **Check updates**. The **Log** button i
 | Main (companion) app | [GoggleView](https://github.com/K-i-k-i-k/GoggleView) v0.3.2 or newer recommended |
 | USB | USB host and accessory support |
 | Goggles support | DJI Goggles 2, Goggles 3, Goggles N3, Goggles Integra |
+
+- **IPHONE**
 
 | Item | Details |
 |---|---|
