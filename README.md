@@ -97,6 +97,16 @@ The **About** page shows the version and **Check updates**. The **Log** button i
 | USB | USB host and accessory support |
 | Goggles support | DJI Goggles 2, Goggles 3, Goggles N3, Goggles Integra |
 
+| Item | Details |
+|---|---|
+| iOS | 15.8.8 or newer |
+| CPU | arm64 |
+| Package | `	mod.goggleviewr.ios` |
+| Companion app | [GoggleView](https://github.com/K-i-k-i-k/GoggleView) v0.3.2 or newer recommended |
+| USB | USB host and accessory support |
+| Goggles support | DJI Goggles 2, Goggles 3, Goggles N3, Goggles Integra |
+
+
 Product names are used only to describe compatibility. Actual results depend on your devices, firmware and network.
 
 ## Permissions
