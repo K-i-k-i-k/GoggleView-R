@@ -1,5 +1,7 @@
 # Changelog
 
+> The app version (`MARKETING_VERSION` in `project.yml`) was set back to **0.1.13** on request. The entries below keep their original numbers.
+
 ## 0.1.50
 **Camera settings + GPS to the Android RTMP Server: checked against GoggleView Android 0.3.6, plus log lines.**
 The iOS RTMP Scanner already sent `onGvCam` (Resolution / ISO / Shutter) and `onGvGps` (drone position). Both message
