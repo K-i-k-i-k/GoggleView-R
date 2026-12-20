@@ -6,6 +6,7 @@
 
 ![Version](https://img.shields.io/badge/version-0.1.13-blue)
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-green)
+![Platform](https://img.shields.io/badge/platform-iOS%208.0%2B-red)
 ![License](https://img.shields.io/badge/license-CC%20BY%204.0-lightgrey)
 
 <img width="510" height="285" img src="images/Screenshot_20261209-143223.png" />
