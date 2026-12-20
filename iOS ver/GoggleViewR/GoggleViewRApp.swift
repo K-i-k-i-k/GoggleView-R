@@ -1,0 +1,899 @@
+import AVFoundation
+import SwiftUI
+import UIKit
+import UIKit.UIGestureRecognizerSubclass
+import WebKit
+
+enum ActiveSheet: Identifiable {
+    case donate, qr(String), share(URL)
+    var id: String {
+        switch self {
+        case .donate: return "donate"
+        case .qr(let s): return "qr:\(s)"
+        case .share(let u): return "share:\(u.path)"
+        }
+    }
+}
+
+struct AlertInfo: Identifiable {
+    let id = UUID()
+    let title: String, message: String
+    var url: URL?
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+}
+
+/// Thread-safe text cache read by the RTMP sender thread.
+private final class TextCache {
+    private let l = NSLock()
+    private var _cam = "", _gps = ""
+    var cam: String { get { l.lock(); defer { l.unlock() }; return _cam } set { l.lock(); _cam = newValue; l.unlock() } }
+    var gps: String { get { l.lock(); defer { l.unlock() }; return _gps } set { l.lock(); _gps = newValue; l.unlock() } }
+}
+
+/// Fullscreen video asks for landscape (APK: SCREEN_ORIENTATION_SENSOR_LANDSCAPE), leaving frees it again.
+/// Needs iOS 16+ (requestGeometryUpdate); on iOS 15 the video still goes fullscreen, rotate the phone by hand.
+/// Orientation control. The mask is what `GvAppDelegate` reports to UIKit, so while the video is fullscreen the phone
+/// can only be landscape, also on iOS 15 (where `requestGeometryUpdate` does not exist) and when it is held upright.
+/// APK `GvrDbl.toggle`: fullscreen -> `setRequestedOrientation(6)` (sensor landscape); `GvrFsBtn.ori()`: lock -> 14 (locked
+/// to the current orientation); leaving fullscreen -> -1 (unspecified).
+enum GvOrientation {
+    static var mask: UIInterfaceOrientationMask = .allButUpsideDown
+
+    private static var scene: UIWindowScene? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    }
+
+    /// `fullscreen` false = free again; true = landscape only, or (lock) only the landscape side it is in right now.
+    static func update(fullscreen: Bool, lock: Bool) {
+        var target: UIInterfaceOrientation = .portrait
+        if !fullscreen {
+            mask = .allButUpsideDown
+        } else {
+            let cur = scene?.interfaceOrientation ?? .portrait
+            if lock && cur.isLandscape {
+                mask = UIInterfaceOrientationMask(rawValue: 1 << UInt(cur.rawValue))
+                target = cur
+            } else {
+                mask = .landscape
+                // device landscapeLeft (home button on the right) is interface landscapeRight
+                target = UIDevice.current.orientation == .landscapeRight ? .landscapeLeft : .landscapeRight
+            }
+        }
+        if #available(iOS 16.0, *) {
+            scene?.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            scene?.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        } else {
+            let cur = scene?.interfaceOrientation ?? .portrait
+            if !mask.contains(UIInterfaceOrientationMask(rawValue: 1 << UInt(cur.rawValue))) {      // only turn when the current side is not allowed
+                UIDevice.current.setValue(target.rawValue, forKey: "orientation")
+            }
+            UIViewController.attemptRotationToDeviceOrientation()
+        }
+    }
+
+    static var safeInsets: UIEdgeInsets {
+        scene?.windows.first(where: { $0.isKeyWindow })?.safeAreaInsets ?? .zero
+    }
+}
+
+final class GvAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        GvOrientation.mask
+    }
+}
+
+final class ViewModel: ObservableObject {
+    // UI state (mirrors GvrHome: head / stage / lower, `hid`, `full`)
+    @Published var full = false
+    @Published var headHidden = false
+    @Published var videoFs = false          // double-tap on the live video -> fullscreen video (APK GvrDbl)
+    @Published var arrowState = 0           // chevron that brings the hidden head bar back (APK GvrArrow.state): 0 gone, 1 sliding in / holding, 2 sliding out
+    @Published var arrowAtRest = false      // false = parked above the screen edge and transparent, true = in place (APK translationY / alpha)
+    @Published var landscape = false
+    // fullscreen video buttons (APK GvrFsBtn / GvrFsIcon / a.a.mode)
+    @Published var fsCrop = 0               // APK a.a.mode: 0 = whole picture, 1 = 4:3 filled to 16:9, 2 = 16:9 forced + 4/3 zoom
+    @Published var fsLock = false           // APK GvrFsBtn.lock: orientation locked to the current landscape side
+    @Published var fsBar = false            // the two-button bar is shown (hides 3 s after the last button press)
+    var videoSize = CGSize.zero             // APK a.a.a / b: size of the live picture
+    private var barWork: DispatchWorkItem?
+    private var cropTaps = 0
+    private var cropTapT = Date.distantPast
+    @Published var hasVideo = false
+    @Published var mapSplit = UserDefaults.standard.bool(forKey: "map_split") {
+        didSet { ClipRecorder.shared.active = mapSplit || mapFs }     // 28 s clip is recorded while the map is on
+    }
+    @Published var mapFs = false {
+        didSet {
+            ClipRecorder.shared.active = mapSplit || mapFs
+            if !mapFs { ReplayPopup.closeAll() }          // the replay popup only lives in the fullscreen map
+        }
+    }
+    @Published var toast: String?
+    @Published var portBtn = false
+    @Published var wmode = UserDefaults.standard.bool(forKey: "wmode")
+    @Published var sheet: ActiveSheet?
+    @Published var alertInfo: AlertInfo?
+
+    // link state
+    private(set) var status = "Starting..."
+    private(set) var size = ""
+    private(set) var mbps = 0.0
+    private(set) var fps = 0.0
+    private var picSamples = [(t: Date, n: Int)]()
+    private var duml = DumlStats()
+    private var wifiOn = false
+    private var wifiBytes = 0
+    private var lastUsb = Date.distantPast
+    /// Goggles model (APK `MainActivity.K`): from the accessory identity, then from DUML bytes. nil = unknown.
+    private var gogglesModel: String?
+    private var tickCount = 0
+
+    let transport = AccessoryTransport()
+    let pipeline = H264Pipeline()
+    weak var mapWeb: MapWebView?
+
+    // Portrait map slot (APK `GvrStack` / `GvMap.sync`): the map sits under the video, scrolls with the lower panel.
+    weak var lowerWeb: WKWebView?
+    @Published var lowerScrollY: CGFloat = 0
+    @Published var slotTop: CGFloat = 16        // top of the panel's #mapslot spacer inside the lower page (CSS px)
+    var mapSlotPts = 0
+    private var scrollObs: NSKeyValueObservation?
+
+    func attachLower(_ wv: WKWebView) {
+        lowerWeb = wv
+        scrollObs = wv.scrollView.observe(\.contentOffset, options: [.new]) { [weak self] sv, _ in
+            let y = max(0, sv.contentOffset.y)
+            DispatchQueue.main.async { if self?.lowerScrollY != y { self?.lowerScrollY = y } }
+        }
+    }
+
+    /// Height (pt) of the spacer the lower panel keeps free for the map (APK `GvrStack.slot` -> `G.mapSlot()`).
+    func setMapSlot(_ n: Int) {
+        guard n != mapSlotPts else { return }
+        mapSlotPts = n
+        let js = "window.__setGS&&window.__setGS({mapSlot:\(n)});window.gvSlotUpd&&window.gvSlotUpd()"
+        for p in panels { p.v?.evaluateJavaScript(js) }
+        refreshSlotTop()
+    }
+
+    func refreshSlotTop() {
+        let js = "(function(){var e=document.getElementById('mapslot');if(!e||e.style.display==='none')return -1;return e.getBoundingClientRect().top+(window.pageYOffset||0);})()"
+        for d in [0.1, 0.6] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
+                self?.lowerWeb?.evaluateJavaScript(js) { r, _ in
+                    if let t = (r as? NSNumber)?.doubleValue, t >= 0 { self?.slotTop = CGFloat(t) }
+                }
+            }
+        }
+    }
+
+    private var panels = [WeakWeb]()
+    private var lastBytes = 0
+    private var lastTick = Date()
+    private var timer: Timer?
+    private let cache = TextCache()
+    private struct WeakWeb { weak var v: WKWebView? }
+
+    init() {
+        transport.onStatus = { [weak self] s in
+            // The "No MFi accessory connected...", "Opened <protocols> on <name> (<model>)" and
+            // "USB rx[...] ... trigger sent=... failed=..." lines are not shown (still logged).
+            self?.status = (s.hasPrefix("No MFi accessory connected") || s.hasPrefix("Opened ") || s.hasPrefix("USB rx[")) ? "" : s
+            GvLog.log("usb: " + s)
+        }
+        transport.onData = { [weak self] data in
+            guard let self = self else { return }
+            self.lastUsb = Date()
+            self.pipeline.feed(data)      // clean H.264 only: StreamDemux already removed DUML / wrapper bytes
+        }
+        // Complete DUML frames (any channel, wrapped or bare) for camera / GPS parsing.
+        transport.onModel = { [weak self] m in self?.gogglesModel = m }
+        transport.onAux = { [weak self] data in
+            guard let self = self else { return }
+            // Same as APK `h.k` -> `i.a` -> `h.q`: a model name found in the DUML bytes replaces the current one.
+            if let m = GogglesModel.fromBytes([UInt8](data)), m != self.gogglesModel {
+                self.gogglesModel = m
+                GvLog.log("usb: goggles model from DUML = \(m)")
+            }
+            DumlProbe.scan(data, into: &self.duml)
+        }
+        // Link dropped: forget SPS/PPS and partial pictures so the next connection starts on a clean IDR.
+        // The APK also clears its camera state here (h.o()).
+        transport.onReset = { [weak self] in self?.pipeline.reset(); self?.duml.camera = CameraState(); self?.gogglesModel = nil }
+        transport.onDiag = { [weak self] in
+            guard let self = self else { return }
+            GvLog.log("video: " + self.pipeline.summary + " duml crc8=\(self.duml.crc8Ok) crc16=\(self.duml.crc16Ok) cand=\(self.duml.candidates)")
+        }
+        pipeline.onSize = { [weak self] w, h in self?.size = "\(w)x\(h)"; self?.videoSize = CGSize(width: w, height: h) }
+        // SAVE MAP also saves the last 28 s of video (APK GvRec): every picture goes to the recorder while the map is on.
+        pipeline.onPicture = { sb, key in ClipRecorder.shared.feed(sb, key: key) }
+        ClipRecorder.shared.onMessage = { [weak self] m in self?.showToast(m) }
+        // Goggles 3 Wi-Fi link (WifiRx). USB wins when both are present so the streams never interleave.
+        WifiRx.shared.onFrame = { [weak self] frame in
+            guard let self = self, Date().timeIntervalSince(self.lastUsb) > 2 else { return }
+            self.wifiBytes += frame.count
+            self.pipeline.feed(frame)
+        }
+        WifiRx.shared.onStatus = { [weak self] ok in
+            DispatchQueue.main.async { self?.wifiOn = ok }
+            GvLog.log("wifi: link \(ok ? "receiving video" : "lost")")
+        }
+        pipeline.onNal = { type, nal in
+            RtmpClient.shared.feed(type: type, nal: nal)
+            WebRtcBroadcaster.shared.feed(type: type, nal: nal)
+        }
+        WebRtcBroadcaster.shared.parameterSets = { [weak self] in self?.pipeline.parameterSets() ?? (nil, nil) }
+        let c = cache
+        RtmpClient.shared.camProvider = { c.cam }
+        RtmpClient.shared.gpsProvider = { c.gps }
+    }
+
+    func register(_ w: WKWebView) { panels.append(WeakWeb(v: w)) }
+
+    func start() {
+        ClipRecorder.shared.active = mapSplit || mapFs
+        KeepAlive.shared.start()
+        transport.start()
+        WifiRx.shared.start()
+        RtmpClient.shared.restore()
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.tick()
+        }
+    }
+
+    // MARK: fullscreen video (APK GvrDbl) / head-bar arrow (APK GvrArrow)
+
+    private var arrowWork: DispatchWorkItem?
+
+    /// Double-tap on the live video: fullscreen <-> main menu.
+    func toggleVideoFs() {
+        guard !mapFs else { return }
+        setVideoFs(!videoFs)
+    }
+
+    func setVideoFs(_ on: Bool) {
+        guard videoFs != on else { return }
+        videoFs = on
+        hideArrowNow()
+        if on {
+            fsBar = true; armFsBar()
+        } else {                                  // APK GvrFsBtn.show(false): bar hidden, crop and lock reset
+            barWork?.cancel(); fsBar = false; fsCrop = 0; fsLock = false; cropTaps = 0
+        }
+        GvOrientation.update(fullscreen: on, lock: fsLock)   // like the APK: fullscreen video = landscape only
+    }
+
+    /// APK `GvrFsBtn.arm`: the bar hides 3 s after the last press.
+    func armFsBar() {
+        barWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.fsBar = false }
+        barWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: w)
+    }
+
+    /// APK `GvrFsBtn.poke`: a touch while the bar is hidden brings it back.
+    func pokeFsBar() {
+        guard videoFs, !fsBar else { return }
+        fsBar = true
+        armFsBar()
+    }
+
+    /// APK `GvrFsBtn.crop` ("4:3 to 16:9" button).
+    func tapCrop() {
+        armFsBar()
+        if fsCrop != 0 { fsCrop = 0; cropTaps = 0; return }
+        // APK a.a.kind(): 1 when the picture is wider than 14:9, i.e. it already is 16:9
+        let wide = videoSize.width * 9 > videoSize.height * 14
+        if !wide { fsCrop = 1; cropTaps = 0; return }
+        let now = Date()
+        if now.timeIntervalSince(cropTapT) > 2 { cropTaps = 0 }
+        cropTapT = now
+        cropTaps += 1
+        if cropTaps >= 3 {
+            cropTaps = 0
+            alertInfo = AlertInfo(title: "Warning",
+                                  message: "Live feed already in 16:9 ratio, turn off the Camera View Recording\nSettings > Camera > Advanced Camera Settings",
+                                  actionTitle: "FORCE IT", action: { [weak self] in self?.fsCrop = 2 })
+        }
+    }
+
+    /// APK `GvrFsBtn` lock icon.
+    func tapLock() {
+        armFsBar()
+        fsLock.toggle()
+        GvOrientation.update(fullscreen: videoFs, lock: fsLock)
+    }
+
+    /// APK `GvrArrow.show`: landscape + head bar hidden -> the down chevron slides in from the top edge
+    /// (0.9 s, decelerate), stays 2.5 s, then slides back up and fades (0.9 s, accelerate).
+    /// Called when the head bar is hidden and on a finger drag of more than 20 pt anywhere on the screen (`GvTouchWatch`).
+    func showArrow() {
+        guard landscape, headHidden, !videoFs, !mapFs else { hideArrowNow(); return }
+        if arrowState == 1 { return }                       // APK: already sliding in / holding
+        arrowWork?.cancel()
+        arrowState = 1
+        var t = Transaction(); t.disablesAnimations = true  // start from the parked position, also when it was sliding out
+        withTransaction(t) { arrowAtRest = false }
+        DispatchQueue.main.async { [weak self] in
+            withAnimation(.easeOut(duration: 0.9)) { self?.arrowAtRest = true }
+        }
+        let hold = DispatchWorkItem { [weak self] in self?.slideArrowOut() }
+        arrowWork = hold
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9 + 2.5, execute: hold)
+    }
+
+    private func slideArrowOut() {
+        guard arrowState == 1 else { return }
+        arrowState = 2
+        withAnimation(.easeIn(duration: 0.9)) { arrowAtRest = false }
+        let end = DispatchWorkItem { [weak self] in
+            guard let self = self, self.arrowState == 2 else { return }
+            self.arrowState = 0
+        }
+        arrowWork = end
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: end)
+    }
+
+    /// APK `GvrArrow.hideNow`.
+    func hideArrowNow() {
+        arrowWork?.cancel()
+        arrowState = 0
+        var t = Transaction(); t.disablesAnimations = true
+        withTransaction(t) { arrowAtRest = false }
+    }
+
+    /// The map web view is 1 pt high and transparent while the map is off (portrait slot), and WebKit does not always
+    /// re-layout / repaint it when it grows. Without this the portrait map stayed black until fullscreen and back.
+    /// Called when the map's size or visibility changes: layout pass + `gvRelayout()` in the page, a few times.
+    func nudgeMap() {
+        for d in [0.05, 0.3, 0.8] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
+                guard let m = self?.mapWeb else { return }
+                m.setNeedsLayout(); m.layoutIfNeeded()
+                m.evaluateJavaScript("window.dispatchEvent(new Event('resize'));window.gvRelayout&&window.gvRelayout()")
+            }
+        }
+    }
+
+    /// The stage height changes when the head bar is hidden / shown. SwiftUI resizes the video view and the web views,
+    /// but they do not always pick the new size up until the next rotation, so nudge them: a layout pass and a
+    /// `resize` event for the pages (map box, radar, lower panel), now and once more shortly after.
+    func relayoutSoon() {
+        for d in [0.05, 0.35] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
+                guard let self = self else { return }
+                let js = "window.dispatchEvent(new Event('resize'))"
+                for p in self.panels { p.v?.setNeedsLayout(); p.v?.evaluateJavaScript(js) }
+                self.mapWeb?.setNeedsLayout()
+                self.mapWeb?.evaluateJavaScript(js)
+                for sc in UIApplication.shared.connectedScenes {
+                    for w in (sc as? UIWindowScene)?.windows ?? [] { w.setNeedsLayout(); w.layoutIfNeeded() }
+                }
+            }
+        }
+    }
+
+    private var toastWork: DispatchWorkItem?
+
+    /// Short message at the bottom (APK Toast).
+    func showToast(_ m: String) {
+        toast = m
+        toastWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.toast = nil }
+        toastWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: w)
+    }
+
+    /// APK `GvrArrow.click`: the chevron was tapped -> head bar back, stage back to its normal height.
+    func showHead() {
+        hideArrowNow()
+        headHidden = false
+    }
+
+    // MARK: map / dialogs / update check (Bridge actions)
+
+    func toggleMapSplit() {
+        mapSplit.toggle()
+        UserDefaults.standard.set(mapSplit, forKey: "map_split")
+        if !mapSplit { mapFs = false }
+        mapWeb?.evaluateJavaScript("window.__gvSet&&window.__gvSet({split:\(mapSplit)});window.gvSplit&&window.gvSplit(\(mapSplit))")
+    }
+
+    func setWmode(_ on: Bool) {
+        wmode = on
+        UserDefaults.standard.set(on, forKey: "wmode")
+        // Leaving WebRTC mode turns WebRTC completely off (server, viewers, decoder, libwebrtc), it must not keep
+        // running behind the RTMP scanner page.
+        if !on { WebRtcBroadcaster.shared.stop() }
+    }
+
+    func openMapFs() {
+        mapWeb?.evaluateJavaScript("window.gvOpenFs&&window.gvOpenFs()")
+    }
+
+    /// Exit button (left of About). APK `RepPop.exitClean`: while the map is SAVED nothing is deleted. Otherwise the
+    /// GPS position (goggles `DumlProbe` and phone `PhoneLoc`) and the 28 s clip are wiped before the app closes.
+    func exitApp() {
+        let saved = !(UserDefaults.standard.string(forKey: "gvmap_saved") ?? "").isEmpty
+        if saved {
+            GvLog.log("exit: map is SAVED, GPS position and 28 s clip kept")
+        } else {
+            duml = DumlStats()
+            PhoneLocation.shared.clear()
+            mapWeb?.evaluateJavaScript("window.__gvSet&&window.__gvSet({pos:'',phone:''})")
+            ClipRecorder.shared.purgeOnExit()
+            GvLog.log("exit: map not SAVED, GPS position and 28 s clip deleted")
+        }
+        transport.stop()
+        WebRtcBroadcaster.shared.stop()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { exit(0) }
+    }
+
+    func saveLog() {
+        if let url = GvLog.shared.save() { sheet = .share(url) }
+        else { alertInfo = AlertInfo(title: "Log", message: "Could not write the log file.") }
+    }
+
+    // MARK: text blocks shown in the panel ("LIVE STREAM" / "CAMERA SETTINGS")
+
+    /// APK MainActivity.gvrText(0): status, `V1()` ("Stream: WxH" / "Bitrate: x.x Mbps") and `x0()` ("FPS: x.x fps").
+    private func videoText() -> String {
+        let sz = size.isEmpty ? "--" : size
+        let br = mbps > 0 ? String(format: "Bitrate: %.1f Mbps", mbps) : "Bitrate: --"
+        let fp = hasVideo ? String(format: "FPS: %.1f fps", fps) : "FPS: --"
+        return [status, "Stream: " + sz, br, fp].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// APK GvrHome.camText(): Resolution / ISO / Shutter lines decoded from the goggles' camera messages.
+    private func camText() -> String { duml.camera.text }
+
+    /// Pictures per second over the last ~1 s (APK c$a.b(), the display frame counter).
+    private func updateFps(now: Date) {
+        let n = pipeline.pictureCount
+        picSamples.append((now, n))
+        while picSamples.count > 2, now.timeIntervalSince(picSamples[1].t) >= 1.0 { picSamples.removeFirst() }
+        if let f = picSamples.first, now.timeIntervalSince(f.t) >= 0.5 {
+            fps = max(0, Double(n - f.n) / now.timeIntervalSince(f.t))
+        }
+    }
+
+    private func jsonString(_ o: [String: Any]) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: o) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func tick() {
+        let now = Date()
+        let dt = now.timeIntervalSince(lastTick)
+        let total = transport.totalBytes + wifiBytes
+        let delta = total - lastBytes
+        lastBytes = total; lastTick = now
+        mbps = dt > 0 ? Double(delta) * 8 / dt / 1_000_000 : 0
+        let receiving = delta > 0 && !size.isEmpty
+        if receiving != hasVideo { hasVideo = receiving }
+        updateFps(now: now)
+        if !receiving { fps = 0 }
+
+        let cam = camText()
+        let pos = duml.positions > 0 ? String(format: "%.7f,%.7f,%d", duml.lat, duml.lon, duml.positions) : ""
+        cache.cam = cam; cache.gps = pos
+
+        // APK `MainActivity.I0`: "Source: " + detected model, or "DJI Goggles" when unknown.
+        let usbSource = "Source: " + (gogglesModel ?? GogglesModel.generic)
+        let state: [String: Any] = [
+            "source": receiving ? (Date().timeIntervalSince(lastUsb) <= 2 ? usbSource : (wifiOn ? "Source: DJI Goggles 3 (Wi-Fi)" : usbSource)) : "Source: None",
+            "video": videoText(),
+            "cam": cam,
+            "land": landscape,
+            "port": RtmpClient.shared.port,
+            "logOn": UserDefaults.standard.bool(forKey: "log"),
+            "info": RtmpClient.shared.info(),
+            "portBtn": portBtn,
+            "mapSplit": mapSplit,
+            "mapSlot": mapSlotPts,
+            "wmode": wmode,
+            "wstate": WebRtcBroadcaster.shared.wstate,
+            "wstat": WebRtcBroadcaster.shared.wstat,
+            "wbr": WebRtcBroadcaster.shared.wbr,
+        ]
+        panels.removeAll { $0.v == nil }
+        if let json = jsonString(state) {
+            for p in panels { p.v?.evaluateJavaScript("window.__setGS&&window.__setGS(\(json))") }
+        }
+        tickCount += 1
+        if tickCount % 4 == 0 {
+            mapWeb?.evaluateJavaScript("window.gvSplit&&window.gvSplit(\(mapSplit))")
+        }
+        if let m = mapWeb, let json = jsonString(["phone": PhoneLocation.shared.snapshot(), "pos": pos, "split": mapSplit,
+                                         "clip": ClipRecorder.shared.hasClip, "live": ClipRecorder.shared.isLive]) {
+            m.evaluateJavaScript("window.__gvSet&&window.__gvSet(\(json))")
+        }
+    }
+}
+
+final class DisplayView: UIView {
+    override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+    var displayLayer: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
+}
+
+struct VideoView: UIViewRepresentable {
+    let pipeline: H264Pipeline
+    var fill = false        // APK a.a.mode != 0: the picture covers the 16:9 box (edges cropped)
+    func makeUIView(context: Context) -> DisplayView {
+        let v = DisplayView()
+        v.clipsToBounds = true
+        v.backgroundColor = .black
+        v.displayLayer.videoGravity = .resizeAspect
+        pipeline.layer = v.displayLayer
+        return v
+    }
+    func updateUIView(_ uiView: DisplayView, context: Context) {
+        uiView.displayLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        uiView.setNeedsLayout()
+    }
+}
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ c: UIActivityViewController, context: Context) {}
+}
+
+/// DonateDialog: shows the QRIS code bundled with the APK.
+struct DonateView: View {
+    @Environment(\.presentationMode) private var pm
+    var body: some View {
+        VStack(spacing: 16) {
+            Text("Support GoggleView R").font(.headline)
+            if let p = Bundle.main.path(forResource: "donate_qris", ofType: "png", inDirectory: "Web"),
+               let img = UIImage(contentsOfFile: p) {
+                Image(uiImage: img).resizable().scaledToFit().padding(8).background(Color.white).cornerRadius(10)
+            }
+            Button("Close") { pm.wrappedValue.dismiss() }
+        }
+        .padding()
+    }
+}
+
+/// GvrQr: qr-popup.html renders the QR for `?u=<text>`.
+struct QrView: UIViewRepresentable {
+    let text: String
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        let ucc = WKUserContentController()
+        ucc.addUserScript(PressFX.script())
+        cfg.userContentController = ucc
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.isOpaque = false
+        wv.backgroundColor = .black
+        PressFX.lockZoom(wv)
+        if let page = Bundle.main.url(forResource: "qr-popup", withExtension: "html", subdirectory: "Web"),
+           var c = URLComponents(url: page, resolvingAgainstBaseURL: false) {
+            c.queryItems = [URLQueryItem(name: "u", value: text)]
+            if let url = c.url { wv.loadFileURL(url, allowingReadAccessTo: page.deletingLastPathComponent()) }
+        }
+        return wv
+    }
+    func updateUIView(_ v: WKWebView, context: Context) {}
+}
+
+/// Same stacking as GvrHome.wrap(): head panel (100), 16:9 stage with the radar
+/// over the video, then the scrolling lower panel. The map (gvmap.html) floats
+/// over the stage; "split" gives it its own band above the lower panel and
+/// "open" makes it fullscreen.
+/// "Waiting for Video Feed..." with the dots running every 400 ms (same look as `#wfeed` in rtmpc-panel.html:
+/// 20 px, bold, centred, in the radar's orange). Shown in WebRTC mode while there is no video.
+struct WaitingFeedView: View {
+    // Mirrors the APK's native TextView: "Waiting for Video Feed..." orange (0xFFFFA400),
+    // bold 28, centered, max 2 lines, 16 padding, black background + black shadow.
+    // The three dots blink (transparent, so the text never shifts) every 400 ms.
+    var body: some View {
+        TimelineView(.periodic(from: Date(), by: 0.4)) { ctx in
+            let n = Int(ctx.date.timeIntervalSinceReferenceDate / 0.4) % 4
+            let org = Color(red: 1, green: 164.0 / 255.0, blue: 0)
+            let dots = Text(".").foregroundColor(org.opacity(n >= 1 ? 1 : 0))
+                + Text(".").foregroundColor(org.opacity(n >= 2 ? 1 : 0))
+                + Text(".").foregroundColor(org.opacity(n >= 3 ? 1 : 0))
+            ZStack {
+                Color.black
+                (Text("Waiting for Video Feed").foregroundColor(org) + dots)
+                    .font(.system(size: 28, weight: .bold))
+                    .shadow(color: .black, radius: 8)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.5)
+                    .padding(16)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// APK `GvrArrow.make`: three points (18,15.45) (32,29.46) (46,15.45) in a 64x44 box, an orange (#FFA400) round-capped
+/// stroke of 6.1 with a 2.1 wide transparent line cut out of its middle, so the chevron looks hollow.
+struct ArrowDownShape: View {
+    private var path: Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 18, y: 15.45))
+        p.addLine(to: CGPoint(x: 32, y: 29.46))
+        p.addLine(to: CGPoint(x: 46, y: 15.45))
+        return p
+    }
+    var body: some View {
+        ZStack {
+            path.stroke(Color(red: 1, green: 164.0 / 255.0, blue: 0),
+                        style: StrokeStyle(lineWidth: 6.1, lineCap: .round, lineJoin: .round))
+            path.stroke(Color.black, style: StrokeStyle(lineWidth: 2.1, lineCap: .round, lineJoin: .round))
+                .blendMode(.destinationOut)
+        }
+        .compositingGroup()
+    }
+}
+
+/// APK `GvrDbl` hands every touch of the activity to `GvrArrow.touch`: finger down arms it, and the first move that
+/// travels more than 20 dp (|dx| + |dy|) calls `show`. This is the iOS equivalent: a recognizer on the window that
+/// never takes over a touch (it only watches), so it also sees drags over the web views and the video.
+final class GvTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private let onDrag: () -> Void
+    private let onTouch: (() -> Void)?
+    private var start = CGPoint.zero
+    private var armed = false
+
+    init(onDrag: @escaping () -> Void, onTouch: (() -> Void)? = nil) {
+        self.onDrag = onDrag
+        self.onTouch = onTouch
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        onTouch?()
+        if let t = touches.first { start = t.location(in: nil); armed = true }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard armed, let t = touches.first else { return }
+        let p = t.location(in: nil)
+        if abs(p.x - start.x) + abs(p.y - start.y) > 20 {
+            armed = false
+            onDrag()
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { armed = false; state = .failed }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { armed = false; state = .failed }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
+enum GvTouchWatch {
+    private static var installed = false
+
+    static func install(_ onDrag: @escaping () -> Void, onTouch: (() -> Void)? = nil) {
+        guard !installed else { return }
+        DispatchQueue.main.async {
+            let win = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap { $0.windows }
+                .first { $0.isKeyWindow }
+            guard let w = win else { return }
+            w.addGestureRecognizer(GvTouchWatcher(onDrag: onDrag, onTouch: onTouch))
+            installed = true
+        }
+    }
+}
+
+/// A shape that is just a fixed rectangle in the parent's coordinate space (used to clip the stacked map).
+struct RectShape: Shape {
+    let rect: CGRect
+    func path(in _: CGRect) -> Path { Path(rect) }
+}
+
+/// APK `GvrFsBtn` bar: pill "4:3 to 16:9" (13 sp bold white, 44 dp high) and the 44 dp round lock icon, 8 dp apart.
+/// Colours: idle 0xCCFF9800, active (crop on / locked) 0xFFE65100.
+struct FsBar: View {
+    @ObservedObject var vm: ViewModel
+    private static let idle = Color(red: 1.0, green: 0x98 / 255.0, blue: 0, opacity: 0xCC / 255.0)
+    private static let active = Color(red: 0xE6 / 255.0, green: 0x51 / 255.0, blue: 0)
+
+    private func icon(_ on: Bool) -> UIImage? {
+        Bundle.main.path(forResource: on ? "lock_on" : "lock_off", ofType: "png", inDirectory: "Web")
+            .flatMap { UIImage(contentsOfFile: $0) }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { vm.tapCrop() } label: {
+                Text("4:3 to 16:9")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .frame(height: 44)
+                    .background(Capsule().fill(vm.fsCrop != 0 ? Self.active : Self.idle))
+            }
+            .buttonStyle(.plain)
+            Button { vm.tapLock() } label: {
+                Group {
+                    if let img = icon(vm.fsLock) { Image(uiImage: img).resizable().scaledToFit().padding(8) }
+                    else { Image(systemName: vm.fsLock ? "lock.fill" : "lock.open.fill").foregroundColor(.white) }
+                }
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(vm.fsLock ? Self.active : Self.idle))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+struct ContentView: View {
+    @StateObject private var vm = ViewModel()
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            let land = w > h
+            let base = min(w * 9 / 16, h / 2)
+            let stageH = (vm.headHidden && land) ? min(w * 9 / 16, h * 3 / 4) : base
+            let vfs = vm.videoFs
+            let showHead = !vm.full && !(land && vm.headHidden) && !vfs
+            let headH: CGFloat = showHead ? 100 : 0
+            let stageShown: CGFloat = vfs ? h : (vm.full ? 0 : stageH)
+            let cropOn = vfs && vm.fsCrop != 0
+            let fsBw = min(w, h * 16 / 9)
+            let fsBox = CGSize(width: fsBw, height: fsBw * 9 / 16)
+            // Android GvMap: hidden unless the "Map Overlay" switch is on; when on it is a box on the
+            // right 35% of the video stage (portrait: only while a video feed exists).
+            let mapShown = vm.mapFs || (vm.mapSplit && !vm.full && !vfs && (land || vm.hasVideo))   // not in fullscreen video
+            // Landscape + map box on: the video is split with the map - it lives in the left 65 % and is
+            // centred there, instead of being centred on the whole stage with the map covering its right part.
+            let splitVideo = land && mapShown && !vm.mapFs
+            let videoW: CGFloat = splitVideo ? w * 0.65 : w
+            // Portrait + Map Overlay: like the APK (`GvrStack`) the map is NOT split with the video. It is a full-width box
+            // right under the video, min(video height, 30 % of the screen) high, inside the lower panel (which keeps a
+            // spacer of that height free) and it scrolls with that panel.
+            let stacked = !land && !vm.mapFs
+            let slotH: CGFloat = (stacked && mapShown) ? min(stageH, h * 0.3) : 0
+            let lowerTop = headH + stageShown
+            let mapRect: CGRect = vm.mapFs
+                ? CGRect(x: 0, y: 0, width: w, height: h)
+                : (stacked
+                    ? CGRect(x: 0, y: lowerTop + vm.slotTop - vm.lowerScrollY, width: w, height: max(slotH, 1))
+                    : CGRect(x: w * 0.65, y: headH, width: w * 0.35, height: max(stageShown, 1)))
+            // the stacked map must never draw over the video / head bar when the panel is scrolled
+            let mapClip: CGRect = stacked ? CGRect(x: 0, y: lowerTop, width: w, height: max(h - lowerTop, 0))
+                                          : CGRect(x: 0, y: 0, width: w, height: h)
+            let mapTouch = mapShown && (!stacked || mapRect.maxY > lowerTop + 24)
+
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    WebPanel(vm: vm, mode: "head")
+                        .frame(height: headH).clipped()
+
+                    ZStack {
+                        // APK a.a.onMeasure: crop mode = a 16:9 box (as large as fits) filled by the picture, mode 2 zoomed 4/3
+                        VideoView(pipeline: vm.pipeline, fill: cropOn)
+                            .frame(width: cropOn ? fsBox.width : videoW, height: cropOn ? fsBox.height : stageShown)
+                            .scaleEffect(cropOn && vm.fsCrop == 2 ? 4.0 / 3.0 : 1)
+                            .clipped()
+                        WebPanel(vm: vm, mode: "radar")
+                            .opacity(vm.hasVideo ? 0 : 1)
+                            .allowsHitTesting(false)
+                        // WebRTC mode: the radar page draws nothing, the APK shows this text natively.
+                        if vm.wmode && !vm.hasVideo { WaitingFeedView() }
+                    }
+                    .frame(width: videoW, height: stageShown).clipped()
+                    .frame(width: w, height: stageShown, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { vm.toggleVideoFs() }
+
+                    WebPanel(vm: vm, mode: "lower")
+                        .frame(height: vfs ? 0 : nil).clipped()
+                }
+                .frame(width: w, height: h)
+
+                MapPanel(vm: vm)
+                    .frame(width: mapRect.width, height: mapRect.height)
+                    .position(x: mapRect.midX, y: mapRect.midY)
+                    .clipShape(RectShape(rect: mapClip))
+                    .opacity(mapShown ? 1 : 0)
+                    .allowsHitTesting(mapTouch)
+                    .onChange(of: mapShown) { _ in vm.nudgeMap() }
+                    .onChange(of: mapRect.size) { _ in vm.nudgeMap() }
+
+                if vfs {
+                    // APK GvrFsBtn bar: top right of the video, 12 dp margin (+ the side bar of the 16:9 box in crop mode)
+                    let ins = GvOrientation.safeInsets
+                    let side = cropOn ? max(0, (w - h * 16 / 9) / 2) : 0
+                    FsBar(vm: vm)
+                        .padding(.top, 12 + ins.top)
+                        .padding(.trailing, 12 + max(ins.right, side))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .opacity(vm.fsBar ? 1 : 0)
+                        .allowsHitTesting(vm.fsBar)
+                }
+
+                if let t = vm.toast {
+                    Text(t)
+                        .font(.system(size: 13))
+                        .foregroundColor(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(Color.black.opacity(0.85))
+                        .cornerRadius(10)
+                        .frame(maxWidth: w * 0.9)
+                        .position(x: w / 2, y: h - 56)
+                        .allowsHitTesting(false)
+                }
+
+                // APK GvrArrow: 64x44 dp hollow orange chevron, top centre, 11.5 dp below the top of the stage,
+                // slides 36 dp down while fading in, and back up while fading out. Tap = show the head bar.
+                if land && vm.headHidden && vm.arrowState != 0 && !vfs && !vm.mapFs {
+                    Button { vm.showHead() } label: {
+                        ArrowDownShape()
+                            .frame(width: 64, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Show bar")
+                    .position(x: w / 2, y: 11.5 + 22)
+                    .offset(y: vm.arrowAtRest ? 0 : -36)
+                    .opacity(vm.arrowAtRest ? 1 : 0)
+                }
+            }
+            .frame(width: w, height: h)
+            .onAppear { vm.landscape = land; vm.setMapSlot(Int(slotH)) }
+            .onChange(of: Int(slotH)) { vm.setMapSlot($0) }
+            .onChange(of: land) { isLand in
+                vm.landscape = isLand
+                // Back to portrait cancels the hidden head bar (the up arrow has to be tapped again in landscape).
+                if !isLand { vm.showHead() }
+                vm.relayoutSoon()
+            }
+            .onChange(of: vm.headHidden) { _ in vm.relayoutSoon() }
+        }
+        .ignoresSafeArea(edges: vm.videoFs ? .all : [])
+        .statusBarHidden(vm.videoFs)
+        .background(Color.black.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            vm.start()
+            GvTouchWatch.install({ [weak vm] in vm?.showArrow() }, onTouch: { [weak vm] in vm?.pokeFsBar() })
+        }
+        .sheet(item: $vm.sheet) { s in
+            switch s {
+            case .donate: DonateView()
+            case .qr(let t): QrView(text: t).background(Color.black.ignoresSafeArea())
+            case .share(let u): ShareSheet(url: u)
+            }
+        }
+        .alert(item: $vm.alertInfo) { a in
+            if let act = a.action {
+                return Alert(title: Text(a.title), message: Text(a.message),
+                             primaryButton: .default(Text(a.actionTitle ?? "OK")) { act() },
+                             secondaryButton: .cancel())
+            }
+            if let u = a.url {
+                return Alert(title: Text(a.title), message: Text(a.message),
+                             primaryButton: .default(Text("Open")) { UIApplication.shared.open(u) },
+                             secondaryButton: .cancel(Text("Later")))
+            }
+            return Alert(title: Text(a.title), message: Text(a.message), dismissButton: .default(Text("OK")))
+        }
+    }
+}
+
+@main
+struct GoggleViewRApp: App {
+    @UIApplicationDelegateAdaptor(GvAppDelegate.self) private var appDelegate
+    var body: some Scene { WindowGroup { ContentView() } }
+}
