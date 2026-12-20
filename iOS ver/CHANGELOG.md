@@ -2,7 +2,7 @@
 
 > The app version (`MARKETING_VERSION` in `project.yml`) was set back to **0.1.13** on request. The entries below keep their original numbers.
 
-## 0.1.50
+## 0.1.13 Final
 **Camera settings + GPS to the Android RTMP Server: checked against GoggleView Android 0.3.6, plus log lines.**
 The iOS RTMP Scanner already sent `onGvCam` (Resolution / ISO / Shutter) and `onGvGps` (drone position). Both message
 formats were checked against the 0.3.6 receiver (`RtmpIn.cam` / `Lens.camText` / `DumlProbe.remote`) and match, so the
@@ -14,34 +14,34 @@ data format is unchanged. New:
 - `tools/test_rtmp_cam_gps.py` (iOS bytes -> port of the Android receiver) and `docs/RTMP-to-Android.md`.
 Not tested on hardware (no iPhone / goggles / Android phone here).
 
-## 0.1.49
+## 0.1.13-y
 **Exit button icon is thinner:** the white power symbol's stroke was reduced (ring 44 -> 22, bar 32 -> 22 in the 256 viewBox),
 so the arc and the bar have the same, lighter weight. Size, position, colours and the red pressed state are unchanged.
 `Web/rtmpc-panel.html` and `docs/exit-icon.svg` updated.
 
-## 0.1.48
+## 0.1.13-x
 **"<" in the fullscreen map leaves the fullscreen and goes back to the main menu, as before** (the 0.1.46 / 0.1.47 "Back only
 closes the popup" logic was removed). The replay popup closes together with it.
 **The replay popup only exists in the fullscreen map:** it cannot be opened outside it, and it closes whenever the map leaves
 fullscreen, by any route (`<`, Map Overlay switched off, ...).
 
-## 0.1.47
+## 0.1.13-w
 **"<" in the fullscreen map with the replay popup open closed the popup AND went to the main menu** (0.1.46 did not fix it).
 The page-side check was not enough, so the app now guards it itself: when the map reports "left fullscreen" while the replay
 popup is open, only the popup is closed, the page is put back into fullscreen and the app state is not changed. The page also
 writes `back: replayOpen=...` to the log, in case it still misbehaves.
 
-## 0.1.46
+## 0.1.13-v
 **Back in the fullscreen map while the replay popup is open** closes only the popup. Before, the same tap also left the
 fullscreen map and went to the main menu. Now the first Back closes the popup, the second Back leaves the map.
 (`gvmap.html` `goBack` asks the app through `GVMap.replayOpen()` / `replayClose()`.)
 
-## 0.1.45
+## 0.1.13-u
 **Replay popup: same UI as the APK.** The iOS-only export (share) button is gone. The bottom bar is now exactly the APK's:
 play / pause icon, seek bar, `m:ss / m:ss`, and 26 pt kept free on the right for the resize grip in the bottom-right corner.
 The drop shadow was removed too (the APK popup has none).
 
-## 0.1.44
+## 0.1.13-t
 **Replay popup rebuilt from the APK's `RepPop`** (`ReplayView.swift`). The SwiftUI version could not be dragged or resized
 (its drag was measured inside the box that was moving, so the movement cancelled itself) and sometimes left the screen
 unresponsive. Now, like the APK's non-modal `Dialog` window:
@@ -61,25 +61,25 @@ unresponsive. Now, like the APK's non-modal `Dialog` window:
   every picture group). When WebRTC is switched on mid-stream the current SPS / PPS are taken from `H264Pipeline`.
 - Leaving WebRTC mode (the 5-tap switch back to RTMP Scanner) now switches WebRTC off; before it kept serving on :8080.
 
-## 0.1.43
+## 0.1.13-s
 **Exit button is black and white:** black rounded square with a thin grey outline (like About) and a white power symbol.
 While pressed it lights up red (`#FF1F1F`). Same size and position as 0.1.42. `docs/exit-icon.svg` / `.png` updated.
 
-## 0.1.42
+## 0.1.13-r
 **Exit button redesigned** (lower panel, `Web/rtmpc-panel.html`; icon in `docs/exit-icon.svg` / `.png`):
 - The round red icon is now a **rounded square** (same red power symbol, corner radius matches the About button).
 - The square is **32 x 32 pt, the same height as About** (About and Log now have a fixed 32 pt height too).
 - Exit is **pinned to the bottom-left corner** of the panel. About stays **centred** at the bottom; when the Log button
   is shown, About and Log are centred together as a pair, Exit stays in the corner.
 
-## 0.1.41
+## 0.1.13-q
 **Exit button** (red power icon, left of About in the lower panel; icon in `docs/exit-icon.svg` / `.png`):
 - Closes the app (APK `RepPop.exitClean`). If the map is **not SAVED**, the GPS positions (goggles `DumlProbe` and phone
   `PhoneLoc`) and the 28 s clip files (`GoggleView_replay_*.mp4`, also the ones in Files > GoggleViewR) are deleted first.
 - If the map is **SAVED**, the saved map, its GPS position and the 28 s clip are kept.
 - No confirmation question. The USB link and WebRTC are closed before the app exits.
 
-## 0.1.40
+## 0.1.13-p
 **Replay popup looks like the APK's** (`RepPop.make`), no longer the iOS system player in a full-screen sheet:
 - A floating box with an orange border over the app: header `REPLAY BEFORE LOSS` + close cross, the picture, and a bottom
   bar with play / pause, an orange seek bar, `m:ss / m:ss` and an export button (iOS share sheet; the APK saves to Downloads).
@@ -87,18 +87,18 @@ While pressed it lights up red (`#FF1F1F`). Same size and position as 0.1.42. `d
 - Tap the picture = play / pause; when the clip ended it shows `Tap to replay`.
 - Box proportions, header text size and colours are read from the APK's code but not measured against a real device.
 
-## 0.1.39
+## 0.1.13-o
 **WebRTC could not be turned on again after turning it off** (log: `WebRTC failed: ... Address already in use`):
 `NWListener.cancel()` frees port 8080 asynchronously and the listener had no address reuse, so starting right after a stop
 lost the race and gave up. The port is now opened with `allowLocalEndpointReuse` and "address in use" is retried every
 0.4 s (up to 10 times) while the switch stays in its busy state; switching off during the retries cancels them.
 
-## 0.1.38
+## 0.1.13-n
 **Portrait map was black until fullscreen and back:** the map web view is 1 pt high and transparent while the map is off,
 and WebKit did not re-layout / repaint it when it grew (Map Overlay on, or video appearing). New `ViewModel.nudgeMap()`
 (layout pass + `resize` + `gvRelayout()` in `gvmap.html`, at 50 / 300 / 800 ms) runs whenever the map's size or visibility changes.
 
-## 0.1.37
+## 0.1.13-m
 **Goggles model in Stats > Live Link > Source** (APK `mod.goggleview.i`, `MainActivity.H0` / `I0`):
 - New `GogglesModel.swift`, a port of the APK model table (Goggles 3 / Integra / 2 / N3, FPV Goggles V1 / V2, FPV Racer,
   Racing Edition). The model is detected like the APK does: first from the MFi accessory identity (manufacturer, model,
@@ -109,7 +109,7 @@ and WebKit did not re-layout / repaint it when it grew (Map Overlay on, or video
 - The status line `Opened com.dji.logiclink on DJI_GOGGLES (...)` is no longer shown (still written to the log).
 - `tools/test_goggles_model.py` checks the alias table (also run in CI).
 
-## 0.1.36
+## 0.1.13-l
 **Fullscreen video is landscape only** (APK `GvrDbl.toggle`: `setRequestedOrientation(6)`):
 - Double-tap fullscreen used to stay in portrait, e.g. on iOS 15, where the old geometry request does not exist, and it
   could rotate back when the phone was held upright. Now an app delegate reports a landscape-only orientation mask while
@@ -127,7 +127,7 @@ and WebKit did not re-layout / repaint it when it grew (Map Overlay on, or video
 
 **Radar:** the bright sweep line is gone, only the dim trailing glow is drawn.
 
-## 0.1.35
+## 0.1.13-k
 **Portrait: the map is no longer split with the video** (APK 0.1.13 `GvrStack.pre` / `GvMap.sync`, `rtmpc-panel.html` `#mapslot`):
 - With Map Overlay on in portrait, the video keeps the full width. The map is a full-width box right under the video,
   `min(video height, 30 % of the screen height)` high (APK `slot`), placed in the lower panel, which now keeps a spacer
@@ -137,7 +137,7 @@ and WebKit did not re-layout / repaint it when it grew (Map Overlay on, or video
 - Landscape is unchanged (map = right 35 % of the stage, video in the left 65 %), as is the fullscreen map.
 - Untested on device: the exact top offset (APK 10 dp) is taken from the page's spacer instead.
 
-## 0.1.34
+## 0.1.13-j
 **Rest of the APK's SAVE MAP behaviour** (APK 0.1.13 `GvMapBridge.live/hasClip/replay/unpin`, `GvRec.pin`):
 - After SAVE MAP the **replay button** (film icon, left side of the fullscreen map) appears while the map is saved, a clip
   exists and the goggles picture is not live (APK: `hasClip() && savedMode && !live()`). It opens a replay popup
@@ -154,7 +154,7 @@ and WebKit did not re-layout / repaint it when it grew (Map Overlay on, or video
 - CAMERA SETTINGS shows `Resolutions: --`, `ISO: --`, `Shutter: --` until the goggles answer (panel only; the text sent
   over RTMP is unchanged).
 
-## 0.1.33
+## 0.1.13-i
 **SAVE MAP also saves a 28 second clip**, like APK 0.1.13 (`GvMap.saveMap` -> `GvRec.onMap`, `GvRec.WINDOW_US` = 28 s):
 - While the Map Overlay switch is on, the last 28 s of the goggles video (USB or Wi-Fi) are kept (`ClipRecorder`).
 - Pressing SAVE MAP cuts them, starting on a keyframe, into `GoggleView_replay_yyyyMMdd_HHmmss.mp4` (the APK's file
@@ -166,7 +166,7 @@ and WebKit did not re-layout / repaint it when it grew (Map Overlay on, or video
 - Memory: the ring holds at most about 80 MB; at a very high bitrate the clip can be a little shorter than 28 s.
 - Not part of this: Replay Before Loss (bRep button, replay popup, loss detection) - see `docs/APK-GAP-0.1.13.md`.
 
-## 0.1.32
+## 0.1.13-h
 - Donate: the title reads "Support GoggleView R".
 - No press highlight on the menu title (WebRTC / RTMP Scanner) and the server / status text under it (the 5-tap mode
   switch still works).
@@ -174,20 +174,20 @@ and WebKit did not re-layout / repaint it when it grew (Map Overlay on, or video
   0.5 s later, so viewers reconnect and the stream runs at the new bitrate. Same value = nothing happens. The panel hint
   now says so (it used to say the bitrate applies when the next viewer connects).
 
-## 0.1.31
+## 0.1.13-g
 - The "No MFi accessory connected. Plug the phone into the goggles." line is no longer shown in the status box (it is
   still written to the log). Other USB status lines are unchanged.
 - About page: swipe from left to right (starting in the left half of the screen) goes back to the main menu, same as
   the Back button.
 
-## 0.1.30
+## 0.1.13-f
 - Rotating to portrait now cancels the hidden head bar: back in landscape the bar is shown and the up arrow has to be
   tapped again.
 - Hiding / showing the head bar nudges the video view, the map and the web panels to relayout (layout pass + `resize`
   event, twice) so the stage extends at once instead of only after a rotation. Not reproducible without a device: if it
   still happens, tell me what exactly stays small (video, map box, or the lower panel).
 
-## 0.1.29
+## 0.1.13-e
 Head-bar arrows brought in line with APK 0.1.13 (decompiled `GvrArrow`, `GvrHide`, `GvrHome`, `rtmpc-panel.html`):
 - **The up arrow now shows.** In the APK the head panel reads `G.isLand()` once when it loads (the activity is built per
   orientation). On iOS the panel lives across rotations and `isLand` is only filled in about half a second after launch,
@@ -202,7 +202,7 @@ Head-bar arrows brought in line with APK 0.1.13 (decompiled `GvrArrow`, `GvrHide
   video stage.
 - Fullscreen video / fullscreen map hide the arrow at once (`GvrArrow.hideNow`); tapping it shows the head bar again.
 
-## 0.1.28
+## 0.1.13-d
 Stats parity with APK 0.1.13 (the update check stays removed):
 - **CAMERA SETTINGS box now shows the real camera state**, like the APK: `Resolution: 1920x1080 60fps`,
   `ISO: Auto (400)` / `ISO: 800`, `Shutter: Auto (1/500)` / `Shutter: 1/240`. Port of APK `a.g` (`CameraState.swift`),
@@ -218,11 +218,11 @@ Stats parity with APK 0.1.13 (the update check stays removed):
 - Not part of this build: Wi-Fi tuning panel and report, RTMP tuning, feature menu, Replay Before Loss, 4:3 to 16:9
   button (see `docs/APK-GAP-0.1.13.md`).
 
-## 0.1.27
+## 0.1.13-c
 - About: the "Check updates" button is removed (button, its styling and script, and the native GitHub update check). The
   Donate button moves up into its place (same 26 px gap under the description).
 
-## 0.1.26
+## 0.1.13-b
 Apply / Auto (bitrate) now behave like the APK:
 - RTMP: every bitrate change is saved, also the ones Auto makes when the send queue overflows (APK `RtmpCli.setKbps`
   writes `rtmpcli_kbps` for every caller). After a restart the app resumes at the last value, even an auto-lowered one.
@@ -235,7 +235,7 @@ Apply / Auto (bitrate) now behave like the APK:
   to the same value does nothing; Auto (0) sends the original video and restores its SPS/PPS; any change restarts the
   re-encoder and forces a keyframe.
 
-## 0.1.25
+## 0.1.13-a
 Bitrate handling brought in line with the APK (decompiled 0.1.13: `RtmpAuto`, `RtmpCli$Tc`, `WebRtcGlue`):
 - RTMP re-encoder (`Transcoder`): constant bitrate (data-rate limit kbps*1000/8 bytes per second), keyframe at least every
   1 s (APK `i-frame-interval 1`; was every 60 frames), frame rate measured from the source and 30 until measured (was a
@@ -248,7 +248,7 @@ Bitrate handling brought in line with the APK (decompiled 0.1.13: `RtmpAuto`, `R
 - Unchanged on purpose: Auto's rules were already identical (3 s between changes, x3/4 down to 950 kbps, 5000 start /
   7000 cap from Auto, +10 % every 45 s). iOS still does not save the auto-lowered value (the APK does).
 
-## 0.1.24
+## 0.1.12
 - Donate: removed the "Scan with any QRIS-enabled banking or wallet app." line under the QR code.
 - About: the version text is now the project version (`v0.1.24`, read from Info.plist) instead of the hard-coded `v0.1.12`.
 - About: tapping the version text (10 taps unlock the log button) no longer shows the press highlight.
@@ -256,16 +256,16 @@ Bitrate handling brought in line with the APK (decompiled 0.1.13: `RtmpAuto`, `R
   off and only receive the saved value half a second later, after the page had already checked it; the saved value is now
   injected before the page scripts run.
 
-## 0.1.23
+## 0.1.11
 - WebRTC "Waiting for Video Feed..." now matches the APK (decompiled with apktool): native text, orange 0xFFFFA400, bold 28, centered, max 2 lines, 16 padding, black background and shadow; the three dots blink without shifting the text.
 
-## 0.1.22
+## 0.1.10
 - Fullscreen live video (double-tap, landscape): the map box is hidden instead of being stretched to the full height.
 - Fullscreen map, landscape: SAVE MAP / DISCARD are back at the exact centre of the screen; the `<` button stays in the
   bottom-right corner. Portrait is unchanged (buttons centred left of the `<`).
 - WebRTC waiting text is orange (the radar's rgb(255,164,0)) instead of white.
 
-## 0.1.21
+## 0.1.9
 - Fullscreen map: the `<` button is at the bottom-right corner in portrait too (same 44x44 box). SAVE MAP / DISCARD are
   centred in the space left of it, so they move a little to the side; below 350 pt wide (iPhone SE class) they shrink a bit.
   Checked at 375x667 (iPhone 7), 320x568 and 667x375: no overlap.
@@ -275,7 +275,7 @@ Bitrate handling brought in line with the APK (decompiled 0.1.13: `RtmpAuto`, `R
 - Landscape with the map box on: the video is now laid out in the left 65 % and centred there; before it was centred on the
   whole stage and its right part sat under the map box.
 
-## 0.1.20
+## 0.1.8
 - Fullscreen map: the `<` button is now a real 44x44 button, the same box as the arrow / track / phone-GPS buttons, and no
   longer part of the SAVE MAP / DISCARD bar. Portrait: next in the right-hand button column (below the phone-GPS button).
   Landscape: bottom-right corner. It also gets the pressed highlight now (`bBk` was missing from the press list).
@@ -286,7 +286,7 @@ Bitrate handling brought in line with the APK (decompiled 0.1.13: `RtmpAuto`, `R
   down (iOS shows nothing for click-listener `div`s and ignores `:active` without a touch listener). Disabled buttons
   (`.dis` / `.off`) stay unlit, as in the APK.
 
-## 0.1.19
+## 0.1.7
 - Map: fullscreen map has a `<` button in the same row as SAVE MAP / DISCARD. It leaves the fullscreen map and goes back
   to the main menu (also when the map was opened from the fullscreen video).
 - Video: double-tap the live video -> fullscreen live video (header, lower panel and status bar hidden, phone turned to
@@ -303,13 +303,13 @@ Bitrate handling brought in line with the APK (decompiled 0.1.13: `RtmpAuto`, `R
   H.264 stream every ~4 KB: the picture broke after the first ~8 %, and the zeros produced false NAL start codes.
   `StreamDemux` now unwraps `4A` frames as video. `tools/test_demux.py` has a test for exactly this layout.
 
-## 0.1.17
+## 0.1.6
 - Log: wrapper boundaries INSIDE the video (`boundary#12/vN`, bytes just before / after the wrapper) and the bytes around
   every false NAL start code (`h264: strange NAL ...`). The 0.1.16 log showed ~1 false start code per 250 wrapper frames,
   which points at extra bytes next to the wrapper frames; these lines show what those bytes are.
 - H.264: SPS larger than 128 B / PPS larger than 64 B are ignored (a 51 KB "SPS" was seen: a false start code).
 
-## 0.1.16
+## 0.1.5
 - USB diagnostics for the garbled / green picture: `RawCapture` saves the first 8 MB of the logiclink pipe
   (`GoggleViewR-raw-*.bin`) and the first 6 MB of what the decoder receives (`GoggleViewR-video-*.h264`) into
   Documents (Files app). Play the .h264 in VLC / ffplay on a PC: garbled there too = the byte stream is damaged,
@@ -317,7 +317,7 @@ Bitrate handling brought in line with the APK (decompiled 0.1.13: `RtmpAuto`, `R
 - Log: bytes around the first 12 wrapper frames (`boundary#N`), strange NAL count and picture sizes (avg / max / last IDR).
 - Accessory streams are scheduled in the `common` run-loop modes so touching or scrolling the UI no longer pauses USB reads.
 
-## 0.1.15
+## 0.1.4
 - Map: the "Map Overlay" switch now behaves like the APK (`GvMap`): the map is hidden while the switch is Off (it was
   always visible as a floating box), when On it is a box over the right 35 % of the video stage (portrait: only while a
   video feed exists), OPEN = fullscreen. The switch state is remembered (`map_split`).
@@ -327,7 +327,7 @@ Bitrate handling brought in line with the APK (decompiled 0.1.13: `RtmpAuto`, `R
   `com.dji.fly` removed), background modes `audio` + `bluetooth-central` + `external-accessory`, Bluetooth usage strings,
   `arm64` device capability.
 
-## 0.1.14
+## 0.1.3
 - USB: new `StreamDemux` - removes the `55 CC 49 57` logiclink wrapper frames and CRC-valid DUML frames from the video bytes
   (they were being fed into the H.264 parser). DUML now reaches `DumlProbe` as complete frames.
 - H.264: slices of one picture are submitted to VideoToolbox as ONE sample (access-unit assembly) instead of one sample per slice.
@@ -335,8 +335,8 @@ Bitrate handling brought in line with the APK (decompiled 0.1.13: `RtmpAuto`, `R
 - Log: demux statistics, wrapper `kind` samples, decoder statistics every 5 s, end-of-stream details.
 - CI: runs `tools/test_demux.py` before building.
 
-## 0.1.13
+## 0.1.2
 - USB: `LiveviewTrigger` (hello packets + camera requests), all MFi protocols opened, video-channel detection, reconnect watchdog.
 
-## 0.1.12
+## 0.1.1
 - Wi-Fi goggles receiver (`WifiRx`), WebRTC mode, RTMP scanner, map, QR/donate/update check.
