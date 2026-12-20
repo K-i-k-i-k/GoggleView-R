@@ -93,7 +93,7 @@ The **About** page shows the version and **Check updates**. The **Log** button i
 | Android | 8.0 (API 26) or newer |
 | CPU | arm64-v8a and armeabi-v7a |
 | Package | `mod.goggleviewr` |
-| Companion app | [GoggleView](https://github.com/K-i-k-i-k/GoggleView) v0.3.2 or newer recommended |
+| Main (companion) app | [GoggleView](https://github.com/K-i-k-i-k/GoggleView) v0.3.2 or newer recommended |
 | USB | USB host and accessory support |
 | Goggles support | DJI Goggles 2, Goggles 3, Goggles N3, Goggles Integra |
 
@@ -101,9 +101,9 @@ The **About** page shows the version and **Check updates**. The **Log** button i
 |---|---|
 | iOS | 15.8.8 or newer |
 | CPU | arm64 |
-| Package | `	mod.goggleviewr.ios` |
-| Companion app | [GoggleView](https://github.com/K-i-k-i-k/GoggleView) v0.3.2 or newer recommended |
-| USB | USB host and accessory support |
+| Package | `mod.goggleviewr.ios` |
+| Main (companion) app | [GoggleView](https://github.com/K-i-k-i-k/GoggleView) v0.3.2 or newer recommended |
+| USB | MFi External Accessory |
 | Goggles support | DJI Goggles 2, Goggles 3, Goggles N3, Goggles Integra |
 
 
