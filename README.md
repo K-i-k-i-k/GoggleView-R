@@ -4,7 +4,7 @@
 
 **The companion app for [GoggleView](https://github.com/K-i-k-i-k/GoggleView). It finds GoggleView on your network, links up with it and sends your goggles' live video across.**
 
-![Version](https://img.shields.io/badge/version-0.1.16-blue)
+![Version](https://img.shields.io/badge/version-0.1.17-blue)
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-green)
 ![Platform](https://img.shields.io/badge/platform-iOS%2015.8.8%2B-red)
 ![License](https://img.shields.io/badge/license-CC%20BY%204.0-lightgrey)
